@@ -1,0 +1,67 @@
+name: Pipeline CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install pytest flake8 pyspark==3.5.0 delta-spark kafka-python mlflow scikit-learn
+
+      - name: Lint
+        run: flake8 jobs/ producer/ --max-line-length=120
+
+      - name: Run unit tests
+        run: pytest tests/ -v
+
+  deploy-to-databricks:
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Databricks CLI
+        run: pip install databricks-cli
+
+      - name: Configure Databricks CLI
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          databricks configure --token <<EOF
+          $DATABRICKS_HOST
+          $DATABRICKS_TOKEN
+          EOF
+
+      - name: Upload jobs to DBFS
+        run: |
+          databricks fs cp jobs/streaming_bronze.py dbfs:/jobs/streaming_bronze.py --overwrite
+          databricks fs cp jobs/silver_transform.py dbfs:/jobs/silver_transform.py --overwrite
+          databricks fs cp jobs/gold_aggregate.py dbfs:/jobs/gold_aggregate.py --overwrite
+          databricks fs cp jobs/optimize_vacuum.py dbfs:/jobs/optimize_vacuum.py --overwrite
+          databricks fs cp dlt/pipeline.py dbfs:/dlt/pipeline.py --overwrite
+
+      - name: Trigger DLT Pipeline
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          DLT_PIPELINE_ID: ${{ secrets.DLT_PIPELINE_ID }}
+        run: |
+          curl -X POST "$DATABRICKS_HOST/api/2.0/pipelines/$DLT_PIPELINE_ID/updates" \
+            -H "Authorization: Bearer $DATABRICKS_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"full_refresh": false}'

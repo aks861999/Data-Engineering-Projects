@@ -1,0 +1,72 @@
+{
+  "name": "SensorDataPipeline",
+  "properties": {
+    "description": "Orchestrates Silver and Gold batch jobs triggered on Bronze table update",
+    "activities": [
+      {
+        "name": "RunSilverTransform",
+        "type": "DatabricksSparkPython",
+        "typeProperties": {
+          "pythonFile": "dbfs:/jobs/silver_transform.py",
+          "parameters": [],
+          "libraries": [
+            { "pypi": { "package": "delta-spark" } }
+          ]
+        },
+        "linkedServiceName": {
+          "referenceName": "AzureDatabricksLinkedService",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "RunGoldAggregate",
+        "type": "DatabricksSparkPython",
+        "dependsOn": [
+          {
+            "activity": "RunSilverTransform",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "typeProperties": {
+          "pythonFile": "dbfs:/jobs/gold_aggregate.py",
+          "libraries": [
+            { "pypi": { "package": "delta-spark" } }
+          ]
+        },
+        "linkedServiceName": {
+          "referenceName": "AzureDatabricksLinkedService",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "RunOptimizeVacuum",
+        "type": "DatabricksSparkPython",
+        "dependsOn": [
+          {
+            "activity": "RunGoldAggregate",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "typeProperties": {
+          "pythonFile": "dbfs:/jobs/optimize_vacuum.py"
+        },
+        "linkedServiceName": {
+          "referenceName": "AzureDatabricksLinkedService",
+          "type": "LinkedServiceReference"
+        }
+      }
+    ],
+    "triggers": [
+      {
+        "name": "DailyTrigger",
+        "type": "ScheduleTrigger",
+        "typeProperties": {
+          "recurrence": {
+            "frequency": "Hour",
+            "interval": 1
+          }
+        }
+      }
+    ]
+  }
+}

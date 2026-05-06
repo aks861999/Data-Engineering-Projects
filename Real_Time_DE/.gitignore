@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+delta/
+mlflow/
+data/ai4i2020.csv
+.terraform/
+*.tfstate
+*.tfstate.backup
+EOF
+de/
